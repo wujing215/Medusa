@@ -201,6 +201,7 @@ class MedusaModelABC(nn.Module):
             )
         with torch.inference_mode():
             # Pass input through the base model
+            # 基础模型前向传播
             outputs = self.base_model.model(
                 input_ids=input_ids,
                 attention_mask=attention_mask,
@@ -208,13 +209,16 @@ class MedusaModelABC(nn.Module):
                 position_ids=position_ids,
                 **kwargs,
             )
+            # 原始模型预测（当 output_orig=True 时）,使用原始的语言模型头对隐藏状态进行预测，得到原始的 token 预测 logits
+            # outputs[0] = 最后一个transformer层的隐藏状态，outputs[1:] = 其他可选输出（past_key_values、attentions等）
             if output_orig:
                 orig = self.base_model.lm_head(outputs[0])
         # Clone the output hidden states
-        hidden_states = outputs[0].clone()
+        hidden_states = outputs[0].clone()  #outputs[0] 被克隆作为Medusa模型多个头的输入
         medusa_logits = []
         # TODO: Consider parallelizing this loop for efficiency?
         for i in range(self.medusa):
+            # 对每个 Medusa Head 应用隐藏状态，得到每个头的预测 logits
             medusa_logits.append(self.medusa_head[i](hidden_states))
         if output_orig:
             return torch.stack(medusa_logits, dim=0), outputs, orig
@@ -277,6 +281,7 @@ class MedusaModelABC(nn.Module):
             medusa_buffers = self.medusa_buffers
         else:
             # Initialize the medusa buffer
+            # medusa_buffers 是一个字典，包含了 Medusa 树状注意力机制所需的预计算缓冲区
             medusa_buffers = generate_medusa_buffers(
                 medusa_choices, device=self.base_model.device
             )
@@ -304,6 +309,7 @@ class MedusaModelABC(nn.Module):
 
         reset_medusa_mode(self)
         # Initialize tree attention mask and process prefill tokens
+        # medusa_logits是 Medusa Heads 对每个token的预测logits，logits是原始 LM Head 对每个token的预测logits
         medusa_logits, logits = initialize_medusa(
             input_ids, self, medusa_buffers["medusa_attn_mask"], past_key_values
         )
