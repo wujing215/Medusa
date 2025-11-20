@@ -307,14 +307,15 @@ def generate_candidates(medusa_logits, logits, tree_indices, retrieve_indices, t
     # TOPK在代码开头定义为了 10
     # medusa_logits ：[num_medusa_heads, batch_size, seq_len, vocab_size]
     # [:, 0, -1] 表示：所有头 → 第0个批次 → 最后一个位置的所有logits值，得到一个[num_medusa_heads, vocab_size]的tensor
-    # 在最后一个维度（词汇表维度）上选择前TOPK个最大值 
+    # 在[num_medusa_heads, vocab_size]的tensor的最后一个维度（词汇表维度）上选择前TOPK个最大值，得到一个[num_medusa_heads, TOPK]的tensor
     # .indices：只返回索引（token IDs），不返回对应的概率值
     candidates_medusa_logits = torch.topk(medusa_logits[:, 0, -1], TOPK, dim = -1).indices  # dim：沿着哪个维度进行选择
 
     # Combine the selected candidate from the original logits with the topk medusa logits.
     # 把主模型 1 个 + Medusa 10×heads 个拼在一起
     #.view(-1) 把 [num_heads, 10] 拉成 [num_heads*10]
-    # 最终 candidates 形状 [1 + num_heads*10]，里面是所有可能出现在树节点上的 token ID（无序列表）
+    # 最终 candidates 形状 [1 + num_heads*10]，里面是所有可能出现在树节点上的 token ID，按照"根节点 + Head0的TOP10 + Head1的TOP10 + ..."的规律排列
+    # 且Head i 的TOP10个token在 candidates 中是按概率从高到低排列
     candidates = torch.cat([candidates_logit, candidates_medusa_logits.view(-1)], dim=-1)   
 
     # Map the combined candidates to the tree indices to get tree candidates.
@@ -322,6 +323,7 @@ def generate_candidates(medusa_logits, logits, tree_indices, retrieve_indices, t
     tree_candidates = candidates[tree_indices]
 
     # Extend the tree candidates by appending a zero.
+    # 较短的路径会用pad token填充到与最长路径相同长度
     tree_candidates_ext = torch.cat([tree_candidates, torch.zeros((1), dtype=torch.long, device=tree_candidates.device)], dim=0)
 
     # Retrieve the cartesian candidates using the retrieve indices.
